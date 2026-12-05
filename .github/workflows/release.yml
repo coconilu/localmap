@@ -49,7 +49,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add ui-tauri/package.json ui-tauri/src-tauri/tauri.conf.json engine/main.go CHANGELOG.md
+          git add ui-tauri/package.json ui-tauri/src-tauri/tauri.conf.json ui-tauri/src-tauri/Cargo.toml engine/main.go CHANGELOG.md
           git commit -m "chore: release v$VERSION"
           # 上次 attempt 可能已推过同名分支（PR 创建失败中断时），先清掉再推
           git push origin --delete "$BRANCH" 2>/dev/null || true
