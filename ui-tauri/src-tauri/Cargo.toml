@@ -1,6 +1,6 @@
 [package]
 name = "localmap"
-version = "0.2.1"
+version = "0.4.1"
 description = "LocalMap — 本地域名映射管理"
 edition = "2021"
 
