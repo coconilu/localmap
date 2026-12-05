@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -22,15 +23,17 @@ import (
 var adminHTML string
 
 type Engine struct {
-	store     *Store
-	dataDir   string
-	proxyAddr string
-	apiAddr   string
-	token     string
-	exePath   string
-	certs     *CertStore
-	httpsOn   atomic.Bool
-	tlsSrv    *http.Server
+	store          *Store
+	dataDir        string
+	proxyAddr      string
+	apiAddr        string
+	apiFallback    bool
+	apiFallbackErr string
+	token          string
+	exePath        string
+	certs          *CertStore
+	httpsOn        atomic.Bool
+	tlsSrv         *http.Server
 	// httpsMu 串行化 https enable/disable：检查-置状态在同一临界区，
 	// 避免并发 enable 覆盖 certs/tlsSrv 后状态损坏（UI 显示已关闭实际仍在服务）
 	httpsMu sync.Mutex
@@ -49,6 +52,7 @@ type stateResponse struct {
 	Version      string         `json:"version"`
 	ProxyAddr    string         `json:"proxyAddr"`
 	APIAddr      string         `json:"apiAddr"`
+	APIFallback  bool           `json:"apiFallback"`
 	DataDir      string         `json:"dataDir"`
 	HostsOK      bool           `json:"hostsOk"`
 	HostsErr     string         `json:"hostsErr"`
@@ -149,6 +153,12 @@ func (e *Engine) ServeMux() http.Handler {
 		_, _ = w.Write([]byte(page))
 	})
 
+	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-LocalMap-Engine", "1")
+		_, _ = w.Write([]byte("localmap-engine\n"))
+	})
+
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		if !e.auth(w, r) {
 			return
@@ -169,6 +179,7 @@ func (e *Engine) ServeMux() http.Handler {
 			Version:      version,
 			ProxyAddr:    e.proxyAddr,
 			APIAddr:      e.apiAddr,
+			APIFallback:  e.apiFallback,
 			DataDir:      e.dataDir,
 			HostsOK:      hostsOK,
 			HostsErr:     hostsErr,
@@ -429,6 +440,35 @@ func (e *Engine) selfCheck() []checkItem {
 		items = append(items, checkItem{Name: "开机自启", OK: false,
 			Detail: "计划任务指向旧安装 " + taskExe + "，开机后两个实例会抢占端口",
 			Fix:    "在「开机自启」面板点击「修复为当前引擎」覆盖开机自启"})
+	}
+
+	// 7. 管理端口与 Windows 动态端口范围（防止 WSL2 镜像网络/Hyper-V 预留区间覆盖 20190 等低端口）
+	startPort, numPorts, dpErr := tcpDynamicPortRange()
+	switch {
+	case dpErr == nil && startPort < 49152:
+		detail := fmt.Sprintf("系统 TCP 动态端口起始值为 %d（范围 %d~%d，标准默认应为 49152），WSL2 镜像网络或 Hyper-V 可能随机预留并抢占本地端口",
+			startPort, startPort, startPort+numPorts-1)
+		if e.apiFallback {
+			detail = fmt.Sprintf("默认管理端口 20190 不可用，已自动回退到 %s；%s", e.apiAddr, detail)
+		}
+		items = append(items, checkItem{
+			Name:   "管理端口与动态端口范围",
+			OK:     false,
+			Detail: detail,
+			Fix:    "以管理员身份运行 netsh int ipv4 set dynamicport tcp start=49152 num=16384 并重启电脑或 WSL",
+		})
+	case e.apiFallback:
+		items = append(items, checkItem{
+			Name:   "管理端口与动态端口范围",
+			OK:     true,
+			Detail: fmt.Sprintf("默认端口 20190 被占用或预留，已自动回退到 %s（不影响使用）", e.apiAddr),
+		})
+	default:
+		detail := fmt.Sprintf("管理端口 %s 正常", e.apiAddr)
+		if dpErr == nil {
+			detail += fmt.Sprintf("，系统动态端口起始值 %d", startPort)
+		}
+		items = append(items, checkItem{Name: "管理端口与动态端口范围", OK: true, Detail: detail})
 	}
 	return items
 }

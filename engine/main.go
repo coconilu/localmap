@@ -21,11 +21,12 @@ const version = "0.4.0"
 
 func main() {
 	var (
-		dataDir   = flag.String("data", defaultDataDir(), "数据目录（mappings.json / token）")
-		proxyAddr = flag.String("proxy-addr", "127.0.0.1:80", "反向代理监听地址")
-		apiAddr   = flag.String("api-addr", "127.0.0.1:20190", "控制 API / 管理界面监听地址")
-		install   = flag.Bool("install", false, "注册开机自启计划任务后退出")
-		uninstall = flag.Bool("uninstall", false, "删除开机自启计划任务后退出")
+		dataDir     = flag.String("data", defaultDataDir(), "数据目录（mappings.json / token）")
+		proxyAddr   = flag.String("proxy-addr", "127.0.0.1:80", "反向代理监听地址")
+		apiAddr     = flag.String("api-addr", "127.0.0.1:20190", "控制 API / 管理界面监听地址")
+		apiAddrFile = flag.String("api-addr-file", "", "额外写入实际 API 监听地址的文件路径（桌面壳用）")
+		install     = flag.Bool("install", false, "注册开机自启计划任务后退出")
+		uninstall   = flag.Bool("uninstall", false, "删除开机自启计划任务后退出")
 	)
 	flag.Parse()
 
@@ -38,9 +39,13 @@ func main() {
 
 	// -data 未显式指定（用默认目录）时，把旧版 exe 同级 data\ 的数据迁过来
 	dataExplicit := false
+	apiExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "data" {
 			dataExplicit = true
+		}
+		if f.Name == "api-addr" {
+			apiExplicit = true
 		}
 	})
 	if !dataExplicit {
@@ -98,16 +103,30 @@ func main() {
 	proxySrv := &http.Server{Addr: *proxyAddr, Handler: NewProxyHandler(engine)}
 	apiSrv := &http.Server{Addr: *apiAddr, Handler: engine.ServeMux()}
 
-	// 先绑定再服务：端口被占（多半是另一个 LocalMap 实例在跑）直接退出，
-	// 避免双实例并存——各持一份数据、谁抢到请求算谁（见 issue #4）
+	// 先绑定再服务：80 端口被占（多半是另一个 LocalMap 实例在跑）直接退出，
+	// 避免双实例并存——各持一份数据、谁抢到请求算谁（见 issue #4）。
+	// 80 端口已拿到的前提下，若默认管理端口 20190 仍无法绑定（如被 WSL2 镜像网络或
+	// Hyper-V 动态端口预留区间覆盖），自动回退到 127.0.0.1:0 并把实际地址写入 api.addr，
+	// 让桌面壳无缝连接而不再白屏报错。
 	proxyLn, err := net.Listen("tcp", *proxyAddr)
 	if err != nil {
-		log.Fatalf("[proxy] 无法监听 %s: %v（另一个 LocalMap 实例可能在运行）", *proxyAddr, err)
+		log.Fatalf("[proxy] 无法监听 %s: %v（另一个 LocalMap 实例或其它服务可能占用了 80 端口）", *proxyAddr, err)
 	}
 	apiLn, err := net.Listen("tcp", *apiAddr)
-	if err != nil {
-		log.Fatalf("[api] 无法监听 %s: %v（另一个 LocalMap 实例可能在运行）", *apiAddr, err)
+	if err != nil && !apiExplicit {
+		log.Printf("[api] 默认端口 %s 不可用（%v，可能被 WSL2/Hyper-V 端口预留或其它程序占用），自动回退到随机空闲端口", *apiAddr, err)
+		engine.apiFallback = true
+		engine.apiFallbackErr = err.Error()
+		apiLn, err = net.Listen("tcp", "127.0.0.1:0")
 	}
+	if err != nil {
+		log.Fatalf("[api] 无法监听 %s: %v", *apiAddr, err)
+	}
+	engine.apiAddr = apiLn.Addr().String()
+	apiSrv.Addr = engine.apiAddr
+	addrFiles := []string{filepath.Join(*dataDir, "api.addr"), *apiAddrFile}
+	writeAPIAddrFiles(engine.apiAddr, addrFiles...)
+	defer cleanupAPIAddrFiles(engine.apiAddr, addrFiles...)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -115,7 +134,7 @@ func main() {
 		errCh <- proxySrv.Serve(proxyLn)
 	}()
 	go func() {
-		log.Printf("[api] 管理界面 http://%s/", *apiAddr)
+		log.Printf("[api] 管理界面 http://%s/", engine.apiAddr)
 		errCh <- apiSrv.Serve(apiLn)
 	}()
 

@@ -1,3 +1,40 @@
 <!DOCTYPE html>
-<html><head><meta charset="UTF-8"><title>LocalMap</title></head>
-<body>LocalMap 桌面壳直接加载引擎管理界面（http://127.0.0.1:20190/），此文件仅为占位。</body></html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LocalMap — 启动诊断</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
+    --text: #e6e9ef; --muted: #8b93a3; --red: #e5534b; --yellow: #d9a13b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { max-width: 680px; width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+  h1 { font-size: 18px; color: var(--red); margin-bottom: 10px; }
+  p { color: var(--muted); margin-bottom: 14px; }
+  pre { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; font: 12px/1.55 Consolas, monospace; color: var(--text); white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; margin-bottom: 16px; }
+  ul { padding-left: 18px; color: var(--muted); font-size: 13px; }
+  li { margin-bottom: 6px; }
+  code { color: var(--yellow); font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>LocalMap 引擎未能启动</h1>
+  <p>桌面壳未能在本地连接到 <code>localmap-engine.exe</code>，以下是捕获到的错误详情：</p>
+  <pre id="errBox">未知错误</pre>
+  <ul>
+    <li>如果提示 <code>127.0.0.1:80</code> 无法监听：请检查是否有 Nginx / Apache / IIS 或另一个 LocalMap 进程占用了 80 端口。</li>
+    <li>如果提示动态端口被预留（如开启了 WSL2 镜像网络）：以管理员身份运行 <code>netsh int ipv4 set dynamicport tcp start=49152 num=16384</code> 并重启 WSL 或电脑。</li>
+    <li>排查完成后关闭本窗口并重新打开 LocalMap 即可。</li>
+  </ul>
+</div>
+<script>
+  if (window.__LOCALMAP_ERROR__) {
+    document.getElementById("errBox").textContent = window.__LOCALMAP_ERROR__;
+  }
+</script>
+</body>
+</html>
